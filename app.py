@@ -1,8 +1,10 @@
 import json
+import os
 import re
 import shutil
 import socket
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +20,18 @@ THROTTLING_FLAGS = (
     "Throttling",
     "Soft temperature limit",
 )
+MONITORED_SERVICES = tuple(dict.fromkeys(
+    unit for name in os.environ.get("NEKOPI_SERVICES", "").split(",")
+    if (unit := name.strip())
+)) or ("nekopi-dashboard.service",)
+SERVICE_STATES = {
+    "active": "Active",
+    "activating": "Starting",
+    "deactivating": "Stopping",
+    "failed": "Failed",
+    "inactive": "Stopped",
+    "reloading": "Reloading",
+}
 
 
 def ethernet_ipv4():
@@ -42,7 +56,10 @@ def uptime():
         seconds = float(UPTIME_FILE.read_text().split()[0])
     except (OSError, ValueError, IndexError):
         return "Unavailable"
+    return format_duration(seconds)
 
+
+def format_duration(seconds):
     hours, seconds_left = divmod(int(seconds), 3600)
     days, hours = divmod(hours, 24)
     minutes = seconds_left // 60
@@ -98,6 +115,64 @@ def power_status():
     return {"power_summary": summary, "power_active": "", "power_since_boot": ""}
 
 
+def read_service_properties():
+    try:
+        result = subprocess.run(
+            [
+                "systemctl", "--system", "--no-pager", "--all",
+                "--property=Id,Names,LoadState,ActiveState,SubState,ExecMainStartTimestampMonotonic",
+                "show", "--", *MONITORED_SERVICES,
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+    # A missing unit can make systemctl exit nonzero while still reporting other units.
+    units = {}
+    for block in result.stdout.split("\n\n"):
+        properties = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        for name in [properties.get("Id"), *properties.get("Names", "").split()]:
+            if name:
+                units[name] = properties
+    return units
+
+
+def service_status(name, properties, now_microseconds):
+    status = {"name": name, "state": "Unavailable", "running_for": None}
+    if properties.get("LoadState") not in {"loaded", "masked"}:
+        return status
+
+    active_state = properties.get("ActiveState")
+    status["state"] = SERVICE_STATES.get(active_state, "Unavailable")
+    if active_state != "active":
+        return status
+
+    substate = properties.get("SubState")
+    if substate == "exited":
+        status["state"] = "Exited"
+    if substate != "running":
+        return status
+
+    status["state"] = "Running"
+    try:
+        started = int(properties.get("ExecMainStartTimestampMonotonic", "0"))
+    except ValueError:
+        return status
+    if 0 < started <= now_microseconds:
+        status["running_for"] = format_duration((now_microseconds - started) // 1_000_000)
+    return status
+
+
+def services_status():
+    units = read_service_properties()
+    now_microseconds = time.monotonic_ns() // 1_000
+    return [service_status(name, units.get(name, {}), now_microseconds) for name in MONITORED_SERVICES]
+
+
 def read_status():
     disk = shutil.disk_usage("/")
     gibibyte = 1024**3
@@ -107,6 +182,7 @@ def read_status():
         "temperature": temperature(),
         "disk_free": f"{disk.free / gibibyte:.1f} GiB",
         **power_status(),
+        "services": services_status(),
         "updated": datetime.now().strftime("%H:%M:%S"),
     }
 

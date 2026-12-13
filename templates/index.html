@@ -26,10 +26,15 @@
             font: 600 clamp(1rem, 3.8vw, 1.75rem)/1.2 ui-monospace, Consolas, monospace;
             overflow-wrap: anywhere;
         }
-        .power-card { grid-column: 1 / -1; }
+        .wide-card { grid-column: 1 / -1; }
         .power-detail { margin-top: 0.5rem; font-size: 1rem; }
         .power-label { display: block; color: #b6c8d6; font: 0.9rem/1.5 system-ui, sans-serif; }
         #power_summary:empty, #power_summary:not(:empty) ~ .power-detail { display: none; }
+        .service-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 1rem; }
+        .service-table th, .service-table td { padding: 0.5rem 0.5rem 0.5rem 0; }
+        .service-table thead th { color: #b6c8d6; font: 0.9rem/1.5 system-ui, sans-serif; }
+        .service-table tbody tr { border-top: 1px solid #384e5d; }
+        .service-table tbody th { color: #f1f5f8; }
         footer { color: #b6c8d6; font-size: 0.875rem; }
         #connection { color: #f6c99c; }
         @media (max-width: 340px) { dl { grid-template-columns: 1fr; } }
@@ -46,7 +51,7 @@
             <div><dt>Uptime</dt><dd id="uptime">{{ status.uptime }}</dd></div>
             <div><dt>CPU temperature</dt><dd id="temperature">{{ status.temperature }}</dd></div>
             <div><dt>Free disk space</dt><dd id="disk_free">{{ status.disk_free }}</dd></div>
-            <div class="power-card">
+            <div class="wide-card">
                 <dt>Power and throttling</dt>
                 <dd id="power_summary">{{ status.power_summary }}</dd>
                 <dd class="power-detail">
@@ -58,6 +63,25 @@
                     <span id="power_since_boot">{{ status.power_since_boot }}</span>
                 </dd>
             </div>
+            <div class="wide-card">
+                <dt id="services-heading">Services</dt>
+                <dd>
+                    <table class="service-table" aria-labelledby="services-heading">
+                        <thead>
+                            <tr><th scope="col">Service</th><th scope="col">State</th><th scope="col">Running for</th></tr>
+                        </thead>
+                        <tbody id="services">
+                            {% for service in status.services %}
+                            <tr>
+                                <th scope="row">{{ service.name }}</th>
+                                <td>{{ service.state }}</td>
+                                <td>{{ service.running_for or '—' }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </dd>
+            </div>
         </dl>
         <footer>
             Updated <time id="updated">{{ status.updated }}</time>
@@ -67,16 +91,32 @@
     <script>
         const statusUrl = {{ url_for('status_api') | tojson }};
         const connection = document.getElementById('connection');
+        const servicesTable = document.getElementById('services');
+
+        function renderServices(services) {
+            const rows = services.map(service => {
+                const row = document.createElement('tr');
+                const name = document.createElement('th');
+                name.scope = 'row';
+                name.textContent = service.name;
+                row.append(name);
+                row.insertCell().textContent = service.state;
+                row.insertCell().textContent = service.running_for ?? '—';
+                return row;
+            });
+            servicesTable.replaceChildren(...rows);
+        }
 
         async function refreshStatus() {
             try {
-                const response = await fetch(statusUrl, { signal: AbortSignal.timeout(4000) });
+                const response = await fetch(statusUrl, { signal: AbortSignal.timeout(5000) });
                 if (!response.ok) throw new Error('Status request failed');
 
-                const status = await response.json();
-                for (const [field, value] of Object.entries(status)) {
+                const { services, ...readings } = await response.json();
+                for (const [field, value] of Object.entries(readings)) {
                     document.getElementById(field).textContent = value;
                 }
+                renderServices(services);
                 connection.textContent = '';
             } catch {
                 connection.textContent = ' · Connection lost. Showing last readings.';

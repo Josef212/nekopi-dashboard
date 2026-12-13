@@ -1,6 +1,6 @@
 # NekoPi status dashboard
 
-A read-only page for the Pi’s Ethernet IPv4 address, uptime, CPU temperature, and free space on the root filesystem. It refreshes every ten seconds and shows the time of the last successful reading.
+A read-only page for the Pi's Ethernet IPv4 address, uptime, CPU temperature, free disk space, power and throttling flags, and service status. It refreshes every ten seconds and shows the time of the last successful reading.
 
 ## First run
 
@@ -21,6 +21,19 @@ waitress-serve --listen=192.168.1.47:8080 app:app
 ```
 
 Open [the dashboard](http://192.168.1.47:8080/) from Windows while Waitress is running. `Ctrl+C` in the SSH terminal stops the dashboard server.
+
+## Configure monitored services
+
+The Services card monitors `nekopi-dashboard.service` by default. It shows the systemd state of each configured service and the age of its main process when running.
+
+To monitor additional services, add an `Environment` line to the `[Service]` section of the dashboard's override using `sudo systemctl edit nekopi-dashboard.service`. Set `NEKOPI_SERVICES` to the full comma-separated list of system unit names you want to monitor.
+
+```ini
+[Service]
+Environment="NEKOPI_SERVICES=nekopi-dashboard.service,my-server.service"
+```
+
+Save the override and restart the dashboard using `sudo systemctl restart nekopi-dashboard.service`.
 
 ## How it works
 
