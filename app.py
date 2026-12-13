@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -11,6 +12,12 @@ from flask import Flask, jsonify, render_template
 app = Flask(__name__)
 UPTIME_FILE = Path("/proc/uptime")
 TEMPERATURE_FILE = Path("/sys/class/thermal/thermal_zone0/temp")
+THROTTLING_FLAGS = (
+    "Undervoltage",
+    "CPU frequency capping",
+    "Throttling",
+    "Soft temperature limit",
+)
 
 
 def ethernet_ipv4():
@@ -54,6 +61,43 @@ def temperature():
     return f"{millidegrees / 1000:.1f} °C"
 
 
+def read_throttled_flags():
+    try:
+        result = subprocess.run(
+            ["vcgencmd", "get_throttled"],
+            capture_output=True,
+            check=True,
+            timeout=1,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    match = re.fullmatch(rb"throttled=0x([0-9a-fA-F]{1,8})", result.stdout.strip())
+    return int(match[1], 16) if match else None
+
+
+def describe_throttling_flags(flags):
+    return ", ".join(
+        label for bit, label in enumerate(THROTTLING_FLAGS) if flags & (1 << bit)
+    ) or "None"
+
+
+def power_status():
+    flags = read_throttled_flags()
+    if flags is None or flags & ~0x000F000F:
+        summary = "Unavailable"
+    elif flags == 0:
+        summary = "Normal"
+    else:
+        return {
+            "power_summary": "",
+            "power_active": describe_throttling_flags(flags),
+            "power_since_boot": describe_throttling_flags(flags >> 16),
+        }
+
+    return {"power_summary": summary, "power_active": "", "power_since_boot": ""}
+
+
 def read_status():
     disk = shutil.disk_usage("/")
     gibibyte = 1024**3
@@ -62,6 +106,7 @@ def read_status():
         "uptime": uptime(),
         "temperature": temperature(),
         "disk_free": f"{disk.free / gibibyte:.1f} GiB",
+        **power_status(),
         "updated": datetime.now().strftime("%H:%M:%S"),
     }
 
