@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>NekoPi status</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #101923;
+            color: #f1f5f8;
+            font: 1rem/1.5 system-ui, sans-serif;
+        }
+        main { width: min(100% - 2rem, 42rem); margin: clamp(1.25rem, 7vw, 4rem) auto; }
+        header { padding-bottom: 1rem; border-bottom: 1px solid #384e5d; }
+        h1 { margin: 0; font-size: clamp(1.6rem, 6vw, 2.75rem); line-height: 1.15; }
+        header p { margin: 0.35rem 0 0; color: #b6c8d6; }
+        dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+        dl div { min-width: 0; padding: 1rem; background: #182734; border: 1px solid #384e5d; border-radius: 0.6rem; }
+        dt { color: #b6c8d6; font-size: 0.9rem; }
+        dd {
+            margin: 0.25rem 0 0;
+            color: #9ee5d5;
+            font: 600 clamp(1rem, 3.8vw, 1.75rem)/1.2 ui-monospace, Consolas, monospace;
+            overflow-wrap: anywhere;
+        }
+        footer { color: #b6c8d6; font-size: 0.875rem; }
+        #connection { color: #f6c99c; }
+        @media (max-width: 340px) { dl { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <main>
+        <header>
+            <h1>NekoPi status</h1>
+            <p>{{ hostname }}</p>
+        </header>
+        <dl>
+            <div><dt>Ethernet IPv4</dt><dd id="ipv4">{{ status.ipv4 }}</dd></div>
+            <div><dt>Uptime</dt><dd id="uptime">{{ status.uptime }}</dd></div>
+            <div><dt>CPU temperature</dt><dd id="temperature">{{ status.temperature }}</dd></div>
+            <div><dt>Free disk space</dt><dd id="disk_free">{{ status.disk_free }}</dd></div>
+        </dl>
+        <footer>
+            Updated <time id="updated">{{ status.updated }}</time>
+            <span id="connection" role="status"></span>
+        </footer>
+    </main>
+    <script>
+        const statusUrl = {{ url_for('status_api') | tojson }};
+        const connection = document.getElementById('connection');
+
+        async function refreshStatus() {
+            try {
+                const response = await fetch(statusUrl, { signal: AbortSignal.timeout(4000) });
+                if (!response.ok) throw new Error('Status request failed');
+
+                const status = await response.json();
+                for (const [field, value] of Object.entries(status)) {
+                    document.getElementById(field).textContent = value;
+                }
+                connection.textContent = '';
+            } catch {
+                connection.textContent = ' · Connection lost. Showing last readings.';
+            } finally {
+                setTimeout(refreshStatus, 10000);
+            }
+        }
+
+        setTimeout(refreshStatus, 10000);
+    </script>
+</body>
+</html>
